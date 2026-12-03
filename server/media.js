@@ -70,26 +70,64 @@ function frameCount(duration) {
   return Math.min(48, Math.max(16, Math.round(dur / 90)));
 }
 
+async function mapPool(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+function seekStamp(duration, index, frames) {
+  const dur = duration > 0 ? duration : 8;
+  const at = ((index + 0.5) / frames) * dur;
+  return Math.min(Math.max(0, at), Math.max(0, dur - 0.25));
+}
+
+async function grabFrame(filePath, seconds, dest, scale) {
+  await run(ffmpegPath, [
+    "-y",
+    "-ss", seconds.toFixed(3),
+    "-i", filePath,
+    "-an",
+    "-frames:v", "1",
+    "-vf", `scale=${scale}:-2`,
+    dest,
+  ]);
+}
+
 async function buildSprite(filePath, destDir, duration) {
   fs.mkdirSync(destDir, { recursive: true });
   const sprite = path.join(destDir, "sprite.jpg");
   const poster = path.join(destDir, "poster.jpg");
+  const framesDir = path.join(destDir, "frames");
+  fs.mkdirSync(framesDir, { recursive: true });
   const dur = duration && duration > 0 ? duration : 8;
   const frames = frameCount(dur);
-  const fps = (frames / dur).toFixed(6);
-  await run(ffmpegPath, [
-    "-y", "-i", filePath,
-    "-vf", `fps=${fps},scale=320:-2,tile=${frames}x1`,
-    "-frames:v", "1",
-    sprite,
-  ]);
-  const ss = Math.max(0, dur * 0.45);
-  await run(ffmpegPath, [
-    "-y", "-ss", String(ss), "-i", filePath,
-    "-frames:v", "1",
-    "-vf", "scale=480:-2",
-    poster,
-  ]);
+  const stamps = Array.from({ length: frames }, (_, i) => seekStamp(dur, i, frames));
+  try {
+    await mapPool(stamps, 1, (seconds, i) => {
+      const dest = path.join(framesDir, `f${String(i).padStart(3, "0")}.jpg`);
+      return grabFrame(filePath, seconds, dest, 320);
+    });
+    await grabFrame(filePath, seekStamp(dur, Math.floor(frames * 0.45), frames), poster, 480);
+    await run(ffmpegPath, [
+      "-y",
+      "-framerate", "1",
+      "-start_number", "0",
+      "-i", path.join(framesDir, "f%03d.jpg"),
+      "-vf", `tile=${frames}x1`,
+      "-frames:v", "1",
+      sprite,
+    ]);
+  } finally {
+    fs.rmSync(framesDir, { recursive: true, force: true });
+  }
   return { sprite, poster, frames };
 }
 

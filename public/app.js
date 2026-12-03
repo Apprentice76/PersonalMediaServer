@@ -715,14 +715,15 @@ async function pollStatus() {
     }
     seenLibrary = true;
     libraryStamp = stamp;
-    const indexing = Boolean(s.running) || s.pending > 0;
+    const indexing = s.running?.length > 0 || s.pending > 0;
     if (!indexing) {
       el.hidden = true;
       return;
     }
     el.hidden = false;
     const bits = [];
-    if (s.running) bits.push(`Indexing “${titleFromFile(s.running.name)}”`);
+    if (s.running?.length === 1) bits.push(`Indexing “${titleFromFile(s.running[0].name)}”`);
+    else if (s.running?.length > 1) bits.push(`Indexing ${s.running.length} files`);
     if (s.total) bits.push(`${s.ready} of ${s.total}`);
     document.getElementById("status-text").textContent = bits.join(" · ");
     document.getElementById("status-fill").style.width = `${s.progress || 0}%`;

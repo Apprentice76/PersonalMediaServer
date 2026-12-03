@@ -12,9 +12,11 @@ const db = open();
 const app = express();
 app.use(express.json({ limit: "32kb" }));
 
+const INDEX_SLOTS = 1;
+
 const state = {
   scanning: false,
-  running: null,
+  running: [],
   lastError: null,
 };
 
@@ -84,16 +86,25 @@ function scanAll() {
   }
 }
 
-async function indexOne() {
-  if (state.running) return;
+function claimNext() {
   const video = db.prepare(`
     SELECT v.*, s.path AS source_path
     FROM videos v JOIN sources s ON s.id = v.source_id
     WHERE v.missing = 0 AND v.thumb_state = 'pending'
     ORDER BY v.id ASC LIMIT 1
   `).get();
-  if (!video) return;
-  state.running = { id: video.id, name: video.name, started: Date.now() };
+  if (!video) return null;
+  const claimed = db.prepare(
+    "UPDATE videos SET thumb_state = 'working' WHERE id = ? AND thumb_state = 'pending'"
+  ).run(video.id);
+  return claimed.changes === 1 ? video : null;
+}
+
+async function indexOne() {
+  const video = claimNext();
+  if (!video) return false;
+  const job = { id: video.id, name: video.name, started: Date.now() };
+  state.running.push(job);
   const dest = path.join(THUMB_DIR, String(video.id));
   try {
     const full = safeResolve(video.source_path, video.rel_path);
@@ -109,14 +120,19 @@ async function indexOne() {
     `).run(err.message.slice(0, 400), video.id);
     state.lastError = `${video.name}: ${err.message.slice(0, 180)}`;
   } finally {
-    if (state.running?.started) state.lastIndexMs = Date.now() - state.running.started;
-    state.running = null;
+    state.lastIndexMs = Date.now() - job.started;
+    state.running = state.running.filter((item) => item !== job);
   }
+  return true;
+}
+
+async function worker() {
+  while (await indexOne()) {}
 }
 
 function loop() {
-  indexOne().finally(() => {
-    const wait = pendingCount() > 0 ? 40 : 700;
+  Promise.all(Array.from({ length: INDEX_SLOTS }, () => worker())).finally(() => {
+    const wait = pendingCount() > 0 || state.running.length > 0 ? 40 : 700;
     setTimeout(loop, wait);
   });
 }
@@ -150,7 +166,7 @@ app.get("/api/status", (_req, res) => {
     running: state.running,
     lastIndexMs: state.lastIndexMs || null,
     lastError: state.lastError,
-    active: Boolean(state.running) || pending > 0 || state.scanning,
+    active: state.running.length > 0 || pending > 0 || state.scanning,
   });
 });
 

@@ -55,6 +55,7 @@ function open() {
     CREATE INDEX IF NOT EXISTS idx_videos_source ON videos(source_id);
     CREATE INDEX IF NOT EXISTS idx_history_day ON history(updated_at);
   `);
+  db.prepare("UPDATE videos SET thumb_state = 'pending' WHERE thumb_state = 'working'").run();
   const cols = db.prepare("PRAGMA table_info(videos)").all().map((c) => c.name);
   if (!cols.includes("birth")) db.exec("ALTER TABLE videos ADD COLUMN birth INTEGER");
   if (!cols.includes("thumb_frames")) db.exec("ALTER TABLE videos ADD COLUMN thumb_frames INTEGER");
