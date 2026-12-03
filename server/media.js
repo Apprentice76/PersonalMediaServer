@@ -3,7 +3,6 @@ const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 const ffmpegPath = require("ffmpeg-static");
-const ffprobe = require("ffprobe-static");
 
 const VIDEO_EXT = new Set([
   ".mp4", ".m4v", ".webm", ".mkv", ".mov", ".avi", ".ogv", ".mpeg", ".mpg",
@@ -32,7 +31,7 @@ function walk(dir, out = []) {
 function run(bin, args) {
   return new Promise((resolve, reject) => {
     if (!bin) {
-      reject(new Error("ffmpeg/ffprobe binary missing for this platform"));
+      reject(new Error("ffmpeg binary missing for this platform"));
       return;
     }
     const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
@@ -49,13 +48,20 @@ function run(bin, args) {
 }
 
 async function probeDuration(filePath) {
-  const out = await run(ffprobe.path, [
-    "-v", "error",
-    "-show_entries", "format=duration",
-    "-of", "default=noprint_wrappers=1:nokey=1",
-    filePath,
-  ]);
-  const n = Number(out);
+  if (!ffmpegPath) throw new Error("ffmpeg binary missing for this platform");
+  const stderr = await new Promise((resolve, reject) => {
+    const child = spawn(ffmpegPath, ["-hide_banner", "-i", filePath], {
+      stdio: ["ignore", "ignore", "pipe"],
+      windowsHide: true,
+    });
+    let err = "";
+    child.stderr.on("data", (d) => { err += d; });
+    child.on("error", reject);
+    child.on("close", () => resolve(err));
+  });
+  const match = stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+  if (!match) return null;
+  const n = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
