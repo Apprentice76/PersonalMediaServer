@@ -34,19 +34,12 @@ function Ensure-WingetPackage {
 Write-Host "Media server setup"
 Write-Host "Repo: $RepoRoot"
 
-Ensure-WingetPackage -Id "Git.Git" -CommandName "git"
 Ensure-WingetPackage -Id "OpenJS.NodeJS.LTS" -CommandName "node"
 
 $nodeVersion = (& node -p "process.versions.node")
 Write-Host "Node $nodeVersion"
 Write-Host "Installing npm packages (uses published Windows binaries; no Visual Studio build tools)..."
 npm install
-
-if (Test-Path (Join-Path $RepoRoot ".git")) {
-    git config --local user.name "Apprentice76"
-    git config --local user.email "51828849+Apprentice76@users.noreply.github.com"
-    Write-Host "Commit identity for this repo: $(git config user.name) <$(git config user.email)>"
-}
 
 Write-Host ""
 Write-Host "Ready. Start the server with:  npm start"
